@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { AuditLogService } from '../../common/audit/audit-log.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { StorageService } from '../../common/storage/storage.service';
@@ -17,9 +17,14 @@ const profileSelect = {
   email: true,
   role: true,
   avatarUrl: true,
+  isActive: true,
   createdAt: true,
   kocProfile: {
     select: {
+      handleTiktok: true,
+      followersCount: true,
+      engagementRate: true,
+      niche: true,
       bankBin: true,
       bankAccount: true,
     },
@@ -37,7 +42,7 @@ export class UsersService {
   async getMyProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { ...profileSelect, isActive: true },
+      select: profileSelect,
     });
 
     if (!user) {
@@ -96,10 +101,12 @@ export class UsersService {
       });
     }
 
+    // Verify the object really exists in MinIO and is a real image before the
+    // profile points at it; otherwise a client could save a dangling avatar link.
     const avatarUrl =
       dto.storageKey === undefined
         ? undefined
-        : this.storage.getAvatarUrl(userId, dto.storageKey);
+        : await this.storage.resolveUploadedAvatarUrl(userId, dto.storageKey);
 
     await this.prisma.$transaction(async (transaction) => {
       if (dto.fullName !== undefined || avatarUrl !== undefined) {
@@ -178,24 +185,25 @@ export class UsersService {
     }
   }
 
-  private toProfileResponse(user: {
-    id: string;
-    fullName: string;
-    email: string;
-    role: UserRole;
-    avatarUrl: string | null;
-    createdAt: Date;
-    kocProfile: { bankBin: string | null; bankAccount: string | null } | null;
-  }) {
+  /**
+   * Canonical profile response shared by `GET /users/me`, `PATCH /users/me`
+   * and the deprecated `GET /auth/me` alias, so Web and Mobile parse one shape.
+   */
+  private toProfileResponse(user: Prisma.UserGetPayload<{ select: typeof profileSelect }>) {
     return {
       id: user.id,
       fullName: user.fullName,
       email: user.email,
       role: user.role,
       avatarUrl: user.avatarUrl,
+      isActive: user.isActive,
       createdAt: user.createdAt,
-      bank: user.kocProfile
+      kocProfile: user.kocProfile
         ? {
+            handleTiktok: user.kocProfile.handleTiktok,
+            followersCount: user.kocProfile.followersCount,
+            engagementRate: Number(user.kocProfile.engagementRate),
+            niche: user.kocProfile.niche,
             bankBin: user.kocProfile.bankBin,
             bankAccount: user.kocProfile.bankAccount,
           }

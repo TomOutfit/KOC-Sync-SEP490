@@ -73,9 +73,9 @@
 | `POST` | `/auth/forgot-password` | Yêu cầu đặt lại mật khẩu (không lộ email tồn tại, ghi `AuditLog`) | Public |
 | `POST` | `/auth/change-password` | Đổi mật khẩu tài khoản đang đăng nhập | All |
 | `POST` | `/auth/logout` | Đăng xuất và ghi nhận sự kiện `AUTH_LOGOUT` vào `audit_logs` | All |
-| `GET` | `/auth/me` | Lấy thông tin user + `koc_profile` (nếu là KOC; chặn nếu `is_active = false`) | All |
-| `GET` | `/users/me` | Lấy hồ sơ cá nhân và cấu hình ngân hàng của tài khoản hiện tại | All |
-| `PATCH` | `/users/me` | Cập nhật tên, avatar (`storageKey`) và cấu hình ngân hàng (KOC) | All |
+| `GET` | `/auth/me` | **Deprecated** — alias của `GET /users/me`, trả về cùng response (header `Deprecation: true`) | All |
+| `GET` | `/users/me` | **Endpoint hồ sơ chính thức cho Web/Mobile**: thông tin user + `kocProfile` (gồm ngân hàng; chặn nếu `is_active = false`) | All |
+| `PATCH` | `/users/me` | Cập nhật tên, avatar (`storageKey` — server xác nhận object đã upload và đúng định dạng ảnh) và cấu hình ngân hàng (KOC) | All |
 | `POST` | `/users/me/avatar/presign` | Cấp MinIO presigned PUT URL cho ảnh JPEG/PNG/WebP tối đa 5 MB | All |
 | `PATCH` | `/koc-profiles/me` | Cập nhật TikTok handle, `bank_bin`, `bank_account` | `KOC` |
 | `GET` | `/kocs` | Tìm kiếm danh sách KOC theo niche, followers, ER | `BRAND_MANAGER`, `CAMPAIGN_STAFF` |
@@ -153,6 +153,45 @@ The response contains `uploadUrl`, `storageKey`, `avatarUrl`, and `expiresIn` (6
 ```
 
 The API only accepts generated avatar keys belonging to the authenticated user. Bank fields can only be updated by KOC accounts. Password changes remain available through `POST /auth/change-password`.
+
+**Upload confirmation (`PATCH /users/me` with `storageKey`).** Before saving, the server:
+
+1. checks the key format and ownership (`avatars/<userId>/<uuid>.<ext>`);
+2. `HEAD`s the object in MinIO — if it does not exist → `400 VALIDATION_ERROR` *"Avatar has not been uploaded yet or the upload has failed"*;
+3. checks the stored size (≤ 5 MB);
+4. reads the first 12 bytes and verifies the JPEG/PNG/WebP signature matches the key extension. Files failing 3 or 4 are **deleted** and rejected with `400 VALIDATION_ERROR`.
+
+If MinIO is unreachable the API returns `503` (not a validation error). The presigned URL also signs `Content-Type` and `Content-Length`, so MinIO itself rejects a PUT with a different type or size (`403`).
+
+**Canonical profile response** (`GET /users/me`, `PATCH /users/me`, deprecated `GET /auth/me`):
+
+```json
+{
+  "id": "uuid",
+  "fullName": "Nguyen Van A",
+  "email": "a@example.com",
+  "role": "KOC",
+  "avatarUrl": "http://localhost:9000/kocsync-videos/avatars/<user-id>/<uuid>.png",
+  "isActive": true,
+  "createdAt": "2026-12-23T12:00:00.000Z",
+  "kocProfile": {
+    "handleTiktok": "@a",
+    "followersCount": 1200,
+    "engagementRate": 4.25,
+    "niche": "Beauty",
+    "bankBin": "970436",
+    "bankAccount": "0123456789"
+  }
+}
+```
+
+`kocProfile` is `null` for non-KOC accounts.
+
+**Storage access & MVP limits.**
+
+- Only the `avatars/` prefix of the bucket is anonymously readable (`infra/docker-compose.yml`). Everything else (draft videos, evidence…) stays private and must be served via presigned GET. Never put confidential files under `avatars/`.
+- `S3_ENDPOINT` is embedded in the presigned URL signature, so it must be reachable by the client (e.g. LAN IP for a real phone, `10.0.2.2` for the Android emulator), not just by the API container.
+- Out of MVP scope: image re-encoding/EXIF stripping, malware scanning, and automatic cleanup of presigned-but-never-confirmed objects (planned via a MinIO lifecycle rule on `avatars/`).
 
 ---
 

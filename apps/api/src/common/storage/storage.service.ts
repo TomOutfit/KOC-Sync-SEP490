@@ -1,6 +1,18 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  HeadObjectCommandOutput,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 
@@ -10,11 +22,36 @@ const AVATAR_CONTENT_TYPES = {
   'image/webp': 'webp',
 } as const;
 
+type AvatarContentType = keyof typeof AVATAR_CONTENT_TYPES;
+type AvatarExtension = (typeof AVATAR_CONTENT_TYPES)[AvatarContentType];
+
 const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 const AVATAR_UPLOAD_TTL_SECONDS = 600;
+/** Enough bytes to recognise JPEG (3), PNG (8) and WebP (12) signatures. */
+const SIGNATURE_BYTES = 12;
+
+/**
+ * Detects the real image type from the first bytes of a file ("magic numbers").
+ * The Content-Type sent by the client is only a claim; the signature is what the
+ * bytes actually are, so a renamed .exe/.html/.svg is rejected here.
+ */
+export function detectImageExtension(header: Uint8Array): AvatarExtension | null {
+  const startsWith = (signature: number[], offset = 0) =>
+    header.length >= offset + signature.length &&
+    signature.every((byte, index) => header[offset + index] === byte);
+
+  if (startsWith([0xff, 0xd8, 0xff])) return 'jpg';
+  if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
+  // WebP = "RIFF" <4-byte size> "WEBP"
+  if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) {
+    return 'webp';
+  }
+  return null;
+}
 
 @Injectable()
 export class StorageService {
+  private readonly logger = new Logger(StorageService.name);
   private readonly client: S3Client;
   private readonly bucket: string;
   private readonly publicBaseUrl: string;
@@ -41,7 +78,7 @@ export class StorageService {
   }
 
   async createAvatarUpload(userId: string, contentType: string, contentLength: number) {
-    const extension = AVATAR_CONTENT_TYPES[contentType as keyof typeof AVATAR_CONTENT_TYPES];
+    const extension = AVATAR_CONTENT_TYPES[contentType as AvatarContentType];
     if (!extension) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
@@ -74,21 +111,109 @@ export class StorageService {
     };
   }
 
-  getAvatarUrl(userId: string, storageKey: string): string {
+  /**
+   * Confirms an avatar upload before it is persisted on the profile:
+   * 1. the key was generated for this user (ownership),
+   * 2. the object really exists in the bucket (no broken avatar links),
+   * 3. its stored size is within limits,
+   * 4. its first bytes are a real JPEG/PNG/WebP matching the key extension.
+   * Objects failing step 3 or 4 are deleted so they cannot be served publicly.
+   */
+  async resolveUploadedAvatarUrl(userId: string, storageKey: string): Promise<string> {
+    const expectedExtension = this.assertAvatarKeyOwnership(userId, storageKey);
+
+    const head = await this.headObject(storageKey);
+    if (!head) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Avatar has not been uploaded yet or the upload has failed',
+      });
+    }
+
+    const size = head.ContentLength ?? 0;
+    if (size < 1 || size > AVATAR_MAX_BYTES) {
+      await this.deleteObjectQuietly(storageKey);
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Avatar must be between 1 byte and 5 MB',
+      });
+    }
+
+    const header = await this.readObjectHeader(storageKey);
+    if (detectImageExtension(header) !== expectedExtension) {
+      await this.deleteObjectQuietly(storageKey);
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Uploaded file is not a valid JPEG, PNG, or WebP image',
+      });
+    }
+
+    return this.buildObjectUrl(storageKey);
+  }
+
+  private assertAvatarKeyOwnership(userId: string, storageKey: string): AvatarExtension {
     const [prefix, ownerId, filename, ...extraSegments] = storageKey.split('/');
-    if (
-      prefix !== 'avatars' ||
-      ownerId !== userId ||
-      extraSegments.length > 0 ||
-      !/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(filename ?? '')
-    ) {
+    const match = /^[0-9a-f-]{36}\.(jpg|png|webp)$/.exec(filename ?? '');
+    if (prefix !== 'avatars' || ownerId !== userId || extraSegments.length > 0 || !match) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
         message: 'Avatar storage key does not belong to the authenticated user',
       });
     }
+    return match[1] as AvatarExtension;
+  }
 
-    return this.buildObjectUrl(storageKey);
+  private async headObject(storageKey: string): Promise<HeadObjectCommandOutput | null> {
+    try {
+      return await this.client.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: storageKey }),
+      );
+    } catch (error) {
+      if (this.isNotFound(error)) {
+        return null;
+      }
+      throw this.storageUnavailable(error);
+    }
+  }
+
+  private async readObjectHeader(storageKey: string): Promise<Uint8Array> {
+    try {
+      const object = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: storageKey,
+          Range: `bytes=0-${SIGNATURE_BYTES - 1}`,
+        }),
+      );
+      return (await object.Body?.transformToByteArray()) ?? new Uint8Array();
+    } catch (error) {
+      throw this.storageUnavailable(error);
+    }
+  }
+
+  private async deleteObjectQuietly(storageKey: string): Promise<void> {
+    try {
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: storageKey }));
+    } catch (error) {
+      this.logger.warn(`Failed to delete rejected avatar ${storageKey}: ${String(error)}`);
+    }
+  }
+
+  private isNotFound(error: unknown): boolean {
+    const candidate = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    return (
+      candidate?.name === 'NotFound' ||
+      candidate?.name === 'NoSuchKey' ||
+      candidate?.$metadata?.httpStatusCode === 404
+    );
+  }
+
+  private storageUnavailable(error: unknown): ServiceUnavailableException {
+    this.logger.error(`Object storage request failed: ${String(error)}`);
+    return new ServiceUnavailableException({
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'Object storage is temporarily unavailable',
+    });
   }
 
   private buildObjectUrl(storageKey: string): string {

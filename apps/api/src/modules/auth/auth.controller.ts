@@ -1,8 +1,9 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthenticatedUser } from '../../common/auth/jwt-payload.interface';
 import { Public } from '../../common/auth/public.decorator';
+import { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
@@ -13,7 +14,10 @@ import { RegisterDto } from './dto/register.dto';
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly usersService: UsersService,
+  ) {}
 
   @Public()
   @Post('register')
@@ -62,10 +66,19 @@ export class AuthController {
     return this.authService.logout(user.id);
   }
 
+  /**
+   * Deprecated alias kept for backward compatibility. `GET /users/me` is the
+   * official profile endpoint; both return the exact same response shape.
+   */
   @ApiBearerAuth()
   @Get('me')
-  @ApiOperation({ summary: 'Get the authenticated user profile and KOC profile if applicable' })
+  @Header('Deprecation', 'true')
+  @Header('Link', '</users/me>; rel="successor-version"')
+  @ApiOperation({
+    summary: 'Deprecated: use GET /users/me (same response shape)',
+    deprecated: true,
+  })
   getMe(@CurrentUser() user: AuthenticatedUser) {
-    return this.authService.getMe(user.id);
+    return this.usersService.getMyProfile(user.id);
   }
 }

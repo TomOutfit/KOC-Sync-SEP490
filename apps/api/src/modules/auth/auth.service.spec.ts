@@ -206,18 +206,6 @@ describe('AuthService (FUNC-AUTH-01)', () => {
     );
   });
 
-  it('rejects getMe for a deactivated account with ForbiddenException', async () => {
-    prisma.user.findUnique.mockResolvedValue({
-      id: 'user-7',
-      email: 'banned@kocsync.vn',
-      role: UserRole.KOC,
-      isActive: false,
-      kocProfile: null,
-    });
-
-    await expect(service.getMe('user-7')).rejects.toThrow(ForbiddenException);
-  });
-
   it('logs out user and records AUTH_LOGOUT in audit logs', async () => {
     const result = await service.logout('user-8');
     expect(result).toEqual({ loggedOut: true });

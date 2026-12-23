@@ -233,32 +233,6 @@ export class AuthService {
     return { changed: true };
   }
 
-  async getMe(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { kocProfile: true },
-    });
-
-    if (!user) {
-      throw new NotFoundException({
-        code: 'RESOURCE_NOT_FOUND',
-        message: 'User not found',
-      });
-    }
-
-    if (!user.isActive) {
-      throw new ForbiddenException({
-        code: 'ACCOUNT_DISABLED',
-        message: 'Your account has been deactivated. Contact an administrator.',
-      });
-    }
-
-    return {
-      ...this.toSafeUser(user),
-      kocProfile: user.kocProfile ?? null,
-    };
-  }
-
   async logout(userId: string) {
     await this.auditLog.record({
       actorId: userId,

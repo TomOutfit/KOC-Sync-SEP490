@@ -15,7 +15,7 @@ describe('UsersService', () => {
   let auditLog: { record: jest.Mock };
   let storage: {
     createAvatarUpload: jest.Mock;
-    getAvatarUrl: jest.Mock;
+    resolveUploadedAvatarUrl: jest.Mock;
   };
 
   beforeEach(() => {
@@ -32,7 +32,7 @@ describe('UsersService', () => {
     auditLog = { record: jest.fn().mockResolvedValue(undefined) };
     storage = {
       createAvatarUpload: jest.fn(),
-      getAvatarUrl: jest.fn((userId: string, key: string) => `https://cdn.test/${key}`),
+      resolveUploadedAvatarUrl: jest.fn(async (_userId: string, key: string) => `https://cdn.test/${key}`),
     };
     service = new UsersService(
       prisma as unknown as PrismaService,
@@ -50,7 +50,14 @@ describe('UsersService', () => {
       avatarUrl: null,
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       isActive: true,
-      kocProfile: { bankBin: '970436', bankAccount: '0123456789' },
+      kocProfile: {
+        handleTiktok: '@phu',
+        followersCount: 1200,
+        engagementRate: { toString: () => '4.25' },
+        niche: 'Beauty',
+        bankBin: '970436',
+        bankAccount: '0123456789',
+      },
     });
 
     const result = await service.getMyProfile('user-1');
@@ -58,7 +65,15 @@ describe('UsersService', () => {
     expect(result).toMatchObject({
       id: 'user-1',
       fullName: 'Phu Nguyen',
-      bank: { bankBin: '970436', bankAccount: '0123456789' },
+      isActive: true,
+      kocProfile: {
+        handleTiktok: '@phu',
+        followersCount: 1200,
+        engagementRate: 4.25,
+        niche: 'Beauty',
+        bankBin: '970436',
+        bankAccount: '0123456789',
+      },
     });
     expect(result).not.toHaveProperty('passwordHash');
   });
@@ -120,9 +135,9 @@ describe('UsersService', () => {
       isActive: true,
       kocProfile: null,
     });
-    storage.getAvatarUrl.mockImplementation(() => {
-      throw new BadRequestException('Avatar storage key does not belong to the authenticated user');
-    });
+    storage.resolveUploadedAvatarUrl.mockRejectedValue(
+      new BadRequestException('Avatar storage key does not belong to the authenticated user'),
+    );
 
     await expect(
       service.updateMyProfile('user-1', UserRole.BRAND_MANAGER, {
@@ -130,6 +145,52 @@ describe('UsersService', () => {
       }),
     ).rejects.toThrow(BadRequestException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not save an avatar whose object has not been uploaded', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'user-1',
+      isActive: true,
+      kocProfile: null,
+    });
+    storage.resolveUploadedAvatarUrl.mockRejectedValue(
+      new BadRequestException('Avatar has not been uploaded yet or the upload has failed'),
+    );
+
+    await expect(
+      service.updateMyProfile('user-1', UserRole.BRAND_MANAGER, {
+        storageKey: 'avatars/user-1/123e4567-e89b-12d3-a456-426614174000.png',
+      }),
+    ).rejects.toThrow('Avatar has not been uploaded yet');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(auditLog.record).not.toHaveBeenCalled();
+  });
+
+  it('saves the verified avatar URL after the upload is confirmed', async () => {
+    const key = 'avatars/user-1/123e4567-e89b-12d3-a456-426614174000.png';
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'user-1', isActive: true, kocProfile: null })
+      .mockResolvedValueOnce({
+        id: 'user-1',
+        fullName: 'Phu Nguyen',
+        email: 'phu@example.com',
+        role: UserRole.BRAND_MANAGER,
+        avatarUrl: `https://cdn.test/${key}`,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        isActive: true,
+        kocProfile: null,
+      });
+
+    const result = await service.updateMyProfile('user-1', UserRole.BRAND_MANAGER, {
+      storageKey: key,
+    });
+
+    expect(storage.resolveUploadedAvatarUrl).toHaveBeenCalledWith('user-1', key);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: { avatarUrl: `https://cdn.test/${key}` },
+    });
+    expect(result).toMatchObject({ avatarUrl: `https://cdn.test/${key}`, kocProfile: null });
   });
 
   it('rejects profile access for deactivated accounts', async () => {
