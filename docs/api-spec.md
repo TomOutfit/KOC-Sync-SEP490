@@ -74,6 +74,9 @@
 | `POST` | `/auth/change-password` | Đổi mật khẩu tài khoản đang đăng nhập | All |
 | `POST` | `/auth/logout` | Đăng xuất và ghi nhận sự kiện `AUTH_LOGOUT` vào `audit_logs` | All |
 | `GET` | `/auth/me` | Lấy thông tin user + `koc_profile` (nếu là KOC; chặn nếu `is_active = false`) | All |
+| `GET` | `/users/me` | Lấy hồ sơ cá nhân và cấu hình ngân hàng của tài khoản hiện tại | All |
+| `PATCH` | `/users/me` | Cập nhật tên, avatar (`storageKey`) và cấu hình ngân hàng (KOC) | All |
+| `POST` | `/users/me/avatar/presign` | Cấp MinIO presigned PUT URL cho ảnh JPEG/PNG/WebP tối đa 5 MB | All |
 | `PATCH` | `/koc-profiles/me` | Cập nhật TikTok handle, `bank_bin`, `bank_account` | `KOC` |
 | `GET` | `/kocs` | Tìm kiếm danh sách KOC theo niche, followers, ER | `BRAND_MANAGER`, `CAMPAIGN_STAFF` |
 
@@ -127,9 +130,35 @@
 
 ---
 
+## 4.1. User Profile & Avatar Upload
+
+Request an upload URL using the authenticated user's token:
+
+```json
+{
+  "contentType": "image/png",
+  "contentLength": 102400
+}
+```
+
+The response contains `uploadUrl`, `storageKey`, `avatarUrl`, and `expiresIn` (600 seconds). Upload the image bytes directly to `uploadUrl` with `PUT` and the same `Content-Type`, then persist the returned key with `PATCH /users/me`:
+
+```json
+{
+  "fullName": "Nguyen Van A",
+  "storageKey": "avatars/<user-id>/<generated-uuid>.png",
+  "bankBin": "970436",
+  "bankAccount": "0123456789"
+}
+```
+
+The API only accepts generated avatar keys belonging to the authenticated user. Bank fields can only be updated by KOC accounts. Password changes remain available through `POST /auth/change-password`.
+
+---
+
 ## 4. Payload mẫu cho 3 Luồng Trọng tâm
 
-### 4.1. Upload Video Draft (`POST /bookings/:id/videos`)
+### 4.2. Upload Video Draft (`POST /bookings/:id/videos`)
 ```json
 // Request
 {
@@ -159,7 +188,7 @@
 }
 ```
 
-### 4.2. Gắn Timestamp Comment (`POST /videos/:id/comments`)
+### 4.3. Gắn Timestamp Comment (`POST /videos/:id/comments`)
 ```json
 // Request
 {
@@ -169,7 +198,7 @@
 }
 ```
 
-### 4.3. Sinh mã VietQR Payout (`POST /payouts/:id/generate-vietqr`)
+### 4.4. Sinh mã VietQR Payout (`POST /payouts/:id/generate-vietqr`)
 ```json
 // Response (200 OK)
 {
