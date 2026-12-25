@@ -6,7 +6,7 @@
   <h1>KOC-Sync</h1>
 
   <p>
-    <strong>KOL/KOC Campaign Management, Video Versioning &amp; Ad Usage Rights Platform</strong><br />
+    <strong>KOL/KOC Campaign Management Platform with AI-Assisted Video Review, Versioning, and Ad Usage Rights Management</strong><br />
     <em>FPT University Quy Nhơn — Capstone Project SEP490 (Spring 2027)</em>
   </p>
 
