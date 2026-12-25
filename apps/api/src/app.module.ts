@@ -15,6 +15,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { PayoutsModule } from './modules/payouts/payouts.module';
 import { RightsModule } from './modules/rights/rights.module';
 import { VideosModule } from './modules/videos/videos.module';
+import { UsersModule } from './modules/users/users.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { VideosModule } from './modules/videos/videos.module';
     PayoutsModule,
     NotificationsModule,
     AiModule,
+    UsersModule,
   ],
   providers: [
     {
