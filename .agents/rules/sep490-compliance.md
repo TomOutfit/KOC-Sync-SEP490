@@ -10,7 +10,7 @@ description: SEP490 Spring 2027 defense compliance, anti-vibe-coding, RBAC/secur
 
 ## 1. BỐI CẢNH DỰ ÁN, REPO & MỐC THỜI GIAN (SPRING 2027)
 
-- **Tên đề tài chuẩn (khớp 100% trên FAP, Report 1–7, Slide & README):** `KOC-Sync` — *KOL/KOC Campaign Management, Video Versioning, and Ad Usage Rights Platform*.
+- **Tên đề tài chuẩn (khớp 100% trên FAP, Report 1–7, Slide & README):** `KOC-Sync` — *KOL/KOC Campaign Management Platform with AI-Assisted Video Review, Versioning, and Ad Usage Rights Management*.
 - **Repo chính thức:** `https://github.com/TomOutfit/KOC-Sync-SEP490`
 - **Mô hình Git bắt buộc:** **GitHub Flow** (`main` + nhánh `feat/tv<n>-<scope>`). Nhánh `main` được bảo vệ bởi Ruleset **`Protect main`** (bắt buộc PR + tối thiểu 1 Approval + resolve review threads + CI 2/2 Pass; cấm push trực tiếp / force-push).
 - **Thời gian học kỳ:** 15 tuần chính thức (**04/01/2027 – 30/04/2027**, dự kiến Final Defense đầu tháng 5/2027), có **Preparation Phase / Tuần 0** (`16/12/2026 – 03/01/2027`) và **Nghỉ Tết Nguyên đán** (`25/01/2027 – 10/02/2027`).

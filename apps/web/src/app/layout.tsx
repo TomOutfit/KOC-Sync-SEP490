@@ -3,7 +3,7 @@ import Link from 'next/link';
 
 export const metadata: Metadata = {
   title: 'KOC-Sync — Web Control Tower (Draft)',
-  description: 'KOL/KOC Campaign Management, Video Versioning, and Ad Usage Rights Platform',
+  description: 'KOL/KOC Campaign Management Platform with AI-Assisted Video Review, Versioning, and Ad Usage Rights Management',
 };
 
 const NAV_ITEMS = [
