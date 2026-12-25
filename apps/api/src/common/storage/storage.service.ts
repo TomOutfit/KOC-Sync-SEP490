@@ -101,6 +101,7 @@ export class StorageService {
     });
     const uploadUrl = await getSignedUrl(this.client, command, {
       expiresIn: AVATAR_UPLOAD_TTL_SECONDS,
+      signableHeaders: new Set(['content-type']),
     });
 
     return {
@@ -151,14 +152,60 @@ export class StorageService {
     return this.buildObjectUrl(storageKey);
   }
 
+  /**
+   * Best-effort cleanup of a user's previous avatar after a new avatar is saved.
+   * Ignores external URLs, malformed keys, or keys belonging to other users.
+   */
+  async deleteAvatarByUrlQuietly(
+    userId: string,
+    avatarUrl: string | null | undefined,
+    keepStorageKey?: string,
+  ): Promise<void> {
+    if (!avatarUrl) {
+      return;
+    }
+    const basePrefix = `${this.publicBaseUrl.replace(/\/+$/, '')}/${encodeURIComponent(this.bucket)}/`;
+    if (!avatarUrl.startsWith(basePrefix)) {
+      return;
+    }
+
+    let storageKey: string;
+    try {
+      storageKey = avatarUrl
+        .slice(basePrefix.length)
+        .split('/')
+        .map((segment) => decodeURIComponent(segment))
+        .join('/');
+    } catch {
+      return;
+    }
+
+    if (storageKey === keepStorageKey || !this.parseOwnedAvatarExtension(userId, storageKey)) {
+      return;
+    }
+
+    await this.deleteObjectQuietly(storageKey);
+  }
+
   private assertAvatarKeyOwnership(userId: string, storageKey: string): AvatarExtension {
-    const [prefix, ownerId, filename, ...extraSegments] = storageKey.split('/');
-    const match = /^[0-9a-f-]{36}\.(jpg|png|webp)$/.exec(filename ?? '');
-    if (prefix !== 'avatars' || ownerId !== userId || extraSegments.length > 0 || !match) {
+    const extension = this.parseOwnedAvatarExtension(userId, storageKey);
+    if (!extension) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
         message: 'Avatar storage key does not belong to the authenticated user',
       });
+    }
+    return extension;
+  }
+
+  private parseOwnedAvatarExtension(userId: string, storageKey: string): AvatarExtension | null {
+    const [prefix, ownerId, filename, ...extraSegments] = storageKey.split('/');
+    const match =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/.exec(
+        filename ?? '',
+      );
+    if (prefix !== 'avatars' || ownerId !== userId || extraSegments.length > 0 || !match) {
+      return null;
     }
     return match[1] as AvatarExtension;
   }

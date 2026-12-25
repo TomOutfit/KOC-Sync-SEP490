@@ -69,7 +69,10 @@ describe('StorageService', () => {
       ContentLength: 1024,
       ContentType: 'image/png',
     });
-    expect(options).toEqual({ expiresIn: 600 });
+    expect(options).toEqual({
+      expiresIn: 600,
+      signableHeaders: new Set(['content-type']),
+    });
   });
 
   it('rejects unsupported image types and files larger than 5 MB', async () => {
@@ -150,6 +153,28 @@ describe('StorageService', () => {
       await expect(service.resolveUploadedAvatarUrl('user-123', key)).rejects.toThrow(
         'Object storage is temporarily unavailable',
       );
+    });
+  });
+
+  describe('deleteAvatarByUrlQuietly', () => {
+    it('deletes an older owned avatar URL and ignores the current key or external URLs', async () => {
+      send.mockResolvedValue({});
+      const oldKey = 'avatars/user-123/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png';
+      const oldUrl = `http://localhost:9000/kocsync-media/${oldKey}`;
+
+      await service.deleteAvatarByUrlQuietly('user-123', oldUrl, key);
+      expect(sentCommands()).toEqual([DeleteObjectCommand]);
+      expect(send.mock.calls[0][0].input).toEqual({ Bucket: 'kocsync-media', Key: oldKey });
+
+      send.mockClear();
+      await service.deleteAvatarByUrlQuietly('user-123', `http://localhost:9000/kocsync-media/${key}`, key);
+      await service.deleteAvatarByUrlQuietly('user-123', 'https://external.example.com/avatar.png', key);
+      await service.deleteAvatarByUrlQuietly(
+        'user-123',
+        'http://localhost:9000/kocsync-media/avatars/other-user/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.png',
+        key,
+      );
+      expect(send).not.toHaveBeenCalled();
     });
   });
 });

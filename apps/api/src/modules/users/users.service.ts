@@ -56,7 +56,7 @@ export class UsersService {
     return this.toProfileResponse(user);
   }
 
-  async updateMyProfile(userId: string, role: UserRole, dto: UpdateMyProfileDto) {
+  async updateMyProfile(userId: string, dto: UpdateMyProfileDto) {
     const hasUserChanges =
       dto.fullName !== undefined || dto.storageKey !== undefined;
     const hasBankChanges = dto.bankBin !== undefined || dto.bankAccount !== undefined;
@@ -72,18 +72,14 @@ export class UsersService {
         message: 'Full name must contain at least 2 non-whitespace characters',
       });
     }
-    if (hasBankChanges && role !== UserRole.KOC) {
-      throw new BadRequestException({
-        code: 'VALIDATION_ERROR',
-        message: 'Bank configuration is only available for KOC accounts',
-      });
-    }
 
     const currentUser = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
+        role: true,
         isActive: true,
+        avatarUrl: true,
         kocProfile: { select: { userId: true } },
       },
     });
@@ -94,6 +90,14 @@ export class UsersService {
       });
     }
     this.assertActive(currentUser.isActive);
+
+    // Check DB role (not JWT claim) so stale tokens cannot bypass role restrictions.
+    if (hasBankChanges && currentUser.role !== UserRole.KOC) {
+      throw new BadRequestException({
+        code: 'VALIDATION_ERROR',
+        message: 'Bank configuration is only available for KOC accounts',
+      });
+    }
     if (hasBankChanges && !currentUser.kocProfile) {
       throw new BadRequestException({
         code: 'VALIDATION_ERROR',
@@ -129,6 +133,14 @@ export class UsersService {
         });
       }
     });
+
+    if (dto.storageKey !== undefined) {
+      await this.storage.deleteAvatarByUrlQuietly(
+        userId,
+        currentUser.avatarUrl,
+        dto.storageKey,
+      );
+    }
 
     await this.auditLog.record({
       actorId: userId,
